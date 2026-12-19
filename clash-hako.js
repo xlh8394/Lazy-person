@@ -1,5 +1,5 @@
 /**
- * mihomo配置覆写脚本（精简优化版）- 适配 Clash by Hako Group
+ * mihomo 配置覆写脚本（iOS 优化版）- 适配 Clash by Hako Group 1.0.22 (258)
  * 原作者：AIsouler
  * 源仓库：https://github.com/AIsouler/MyClash
  * 参考：https://clash.md/zh/guide/config/best-practice
@@ -8,7 +8,9 @@
  * 2. 策略组启用 lazy: true（按需健康检查）
  * 3. 不写入 mixed-port / allow-lan / external-controller（Hako 自行管理）
  * 4. 保持 Fake-IP + 中国直连优先原则
- * 5. 规则顺序更贴近官方模板
+ * 5. 保留 IPv6，并合并机场原有 Fake-IP 例外与 DNS 策略
+ * 6. 修正外部规则集错误的 path-in-bundle 引用
+ * 7. 手动选择组不再继承自动测速参数
  */
 const Compatible_With_Bettbox = { ruleOptionsEnable: true };
 
@@ -210,7 +212,6 @@ const baseRuleProviders = {
     ...ruleProviderCommonDomain,
     url: 'https://static-file-global.353355.xyz/rules/cn-additional-list.mrs',
     path: './ruleset/cn-additional-list.mrs',
-    'path-in-bundle': 'geo/geosite/cn.mrs',
   },
   cn: {
     ...ruleProviderCommonDomain,
@@ -220,18 +221,20 @@ const baseRuleProviders = {
   },
 };
 
+// 仅自动测速 / 负载均衡组需要健康检查参数。
 const groupBaseOption = {
   interval: 300,
   timeout: 5000,
   url: 'https://www.gstatic.com/generate_204',
-  lazy: true,                    // 官方推荐：按需触发健康检查
+  lazy: true,
   'max-failed-times': 3,
   'empty-fallback': 'REJECT',
 };
 
+// 手动选择组不继承测速 URL、间隔和超时设置。
 const selectBaseOption = {
-  ...groupBaseOption,
   type: 'select',
+  'empty-fallback': 'REJECT',
 };
 
 const urlTestBaseOption = {
@@ -500,13 +503,11 @@ const serviceConfigs = [
         ...ruleProviderCommonDomain,
         url: 'https://fastly.jsdelivr.net/gh/666OS/rules@release/mihomo/domain/Emby.mrs',
         path: './ruleset/emby.mrs',
-        'path-in-bundle': 'geo/geosite/category-emby.mrs',
       },
       emos: {
         ...ruleProviderCommonDomain,
         url: 'https://fastly.jsdelivr.net/gh/binaryu/emos-proxy-rule@main/rules/emos-mihomo.mrs',
         path: './ruleset/emos.mrs',
-        'path-in-bundle': 'geo/geosite/category-emby.mrs',
       },
     },
     icon: 'https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Emby.png',
@@ -601,7 +602,6 @@ const serviceConfigs = [
         ...ruleProviderCommonDomain,
         url: 'https://fastly.jsdelivr.net/gh/217heidai/adblockfilters@main/rules/adblockmihomolite.mrs',
         path: './ruleset/adblockmihomolite.mrs',
-        'path-in-bundle': 'geo/geosite/category-ads-all.mrs',
       },
     },
     icon: 'https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Advertising.png',
@@ -1077,11 +1077,27 @@ function buildDnsAndHostsConfig(config, filteredProxies) {
     }
   }
 
-  const originalFakeIpFilter = originalDnsConfig['fake-ip-filter'] || [];
-  const proxyFakeIpFilter = originalFakeIpFilter.filter((pattern) => {
-    const p = String(pattern);
-    return matchDomainPattern(p, proxyDomains);
-  });
+  // 保留机场原有 Fake-IP 例外规则，再补充本脚本需要的规则集过滤项。
+  // 不只保留代理服务器域名，避免丢失机场为特定应用配置的 Fake-IP 例外。
+  const originalFakeIpFilter = Array.isArray(originalDnsConfig['fake-ip-filter'])
+    ? originalDnsConfig['fake-ip-filter'].filter((pattern) => typeof pattern === 'string')
+    : [];
+  const fakeIpFilter = [
+    ...new Set([
+      ...originalFakeIpFilter,
+      'rule-set:private',
+      'rule-set:fakeip_filter',
+      'rule-set:geolocation-cn',
+    ]),
+  ];
+
+  const originalNameserverPolicy = originalDnsConfig['nameserver-policy'];
+  const nameserverPolicy =
+    originalNameserverPolicy &&
+    typeof originalNameserverPolicy === 'object' &&
+    !Array.isArray(originalNameserverPolicy)
+      ? { ...originalNameserverPolicy, 'rule-set:cn': chinaDNS }
+      : { 'rule-set:cn': chinaDNS };
 
   // 对齐官方 Fake-IP 推荐，同时保留机场私有 DNS 兼容逻辑
   const dns = {
@@ -1093,21 +1109,14 @@ function buildDnsAndHostsConfig(config, filteredProxies) {
     'enhanced-mode': 'fake-ip',
     'fake-ip-range': '198.18.0.1/16',
     'fake-ip-range6': '2001:2::1/48',
-    'fake-ip-filter': [
-      'rule-set:private',
-      'rule-set:fakeip_filter',
-      'rule-set:geolocation-cn',
-      ...proxyFakeIpFilter,
-    ],
+    'fake-ip-filter': fakeIpFilter,
     'proxy-server-nameserver': chinaDohDNS,
     ...(Object.keys(proxyServerPolicy).length > 0 && {
       'proxy-server-nameserver-policy': proxyServerPolicy,
     }),
     'default-nameserver': chinaDohDNS,
     nameserver: foreignDNS,
-    'nameserver-policy': {
-      'rule-set:cn': chinaDNS,
-    },
+    'nameserver-policy': nameserverPolicy,
     'direct-nameserver': ['system', ...chinaDNS],
   };
 
@@ -1137,7 +1146,7 @@ function main(config) {
   // 常规设置（对齐官方最小模板）
   newConfig['dns'] = dns;
   newConfig['hosts'] = hosts;
-  newConfig['ipv6'] = false;               // 配合回环地址时更稳（官方建议有IPv6网络时关闭）
+  newConfig['ipv6'] = true;                // 保留 IPv6；iOS 1.0.22 (258) 已包含网络切换相关修复
   newConfig['mode'] = 'rule';
   newConfig['log-level'] = 'warning';          // 官方日常推荐
   newConfig['unified-delay'] = true;
