@@ -18,7 +18,6 @@ const ruleOptionsEnable = {
   // 基础策略组
   手动选择: true,
   自动选择: true,
-  负载均衡: true,
   // 分流策略
   FCM: true,
   YouTube: true,
@@ -221,7 +220,7 @@ const baseRuleProviders = {
   },
 };
 
-// 仅自动测速 / 负载均衡组需要健康检查参数。
+// 自动测速组使用健康检查参数。
 const groupBaseOption = {
   interval: 300,
   timeout: 5000,
@@ -245,15 +244,6 @@ const urlTestBaseOption = {
   icon: 'https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Auto.png',
 };
 
-const loadBalanceBaseOption = {
-  ...groupBaseOption,
-  type: 'load-balance',
-  strategy: 'sticky-sessions',
-  'exclude-type': 'DIRECT',
-  icon: 'https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Round_Robin.png',
-  hidden: true,
-};
-
 const baseGroups = [
   {
     name: '手动选择',
@@ -266,12 +256,6 @@ const baseGroups = [
     baseOption: urlTestBaseOption,
     includeAll: true,
     icon: 'https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Auto.png',
-  },
-  {
-    name: '负载均衡',
-    baseOption: loadBalanceBaseOption,
-    includeAll: true,
-    icon: 'https://fastly.jsdelivr.net/gh/Koolson/Qure@master/IconSet/Color/Round_Robin.png',
   },
 ];
 
